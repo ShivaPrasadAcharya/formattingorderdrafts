@@ -44,8 +44,7 @@ function sample(key){
     'यहाँ आदेशको व्यहोरा लेख्नुहोस्।',...(key==='criminal'?['([न्यायाधीशको नाम])']:[]),'जिल्ला न्यायाधीश','इति संवत् [साल] साल [महिना] महिना [गते] गते रोज [बार] शुभम्'].join('\n'),examples[key][0])
 }
 function controls(){
-  const r=rows[active];$('number').disabled=!r;$('number').setAttribute('aria-pressed',String(!!r?.number));
-  $('add').disabled=!r||r.tab;$('remove').disabled=!r||!r.tab;$('undo').disabled=!history.length;$('redo').disabled=!future.length;$('dl').disabled=!rows.length;
+  $('undo').disabled=!history.length;$('redo').disabled=!future.length;$('dl').disabled=!rows.length;
 }
 function select(i){active=i;document.querySelectorAll('.row.selected').forEach(e=>e.classList.remove('selected'));$('out').children[i]?.classList.add('selected');controls()}
 function editable(row,i,key){
@@ -69,21 +68,77 @@ function editable(row,i,key){
   e.onpaste=ev=>{const t=ev.clipboardData.getData('text/plain');if(/[\r\n]/.test(t)){ev.preventDefault();if(key==='raw'&&row.kind==='body')insertLines(t.split(/\r\n?|\n/));else document.execCommand('insertText',false,t.replace(/\s+/g,' '))}};
   return e
 }
+function colorAt(s,a,b,ci){const mk=c=>c===null?'\uE007':String.fromCharCode(0xE100+c),st=Z0();let o='',n=0,inR=false;
+ for(const ch of s){if(!applyM(st,ch)){if(!inR&&n===a){o+=mk(ci);inR=true}if(inR&&n===b){o+=mk(st.c);inR=false}o+=ch;n++;continue}
+  const c=ch.charCodeAt(0);if(inR&&(ch==='\uE007'||(c>=0xE100&&c<0xE200)))continue;o+=ch}
+ if(inR)o+=mk(st.c);return o}
+function selectionOffsets(field){
+  const sel=getSelection();
+  if(!sel.rangeCount)return null;
+  const rg=sel.getRangeAt(0);
+  if(!field.contains(rg.startContainer)||!field.contains(rg.endContainer))return null;
+  const prefix=rg.cloneRange();
+  prefix.selectNodeContents(field);
+  prefix.setEnd(rg.startContainer,rg.startOffset);
+  const start=prefix.toString().length;
+  return {start,end:start+rg.toString().length}
+}
+function paragraphTools(el,row,i){
+  const field=el.querySelector('[contenteditable]');
+  const bar=document.createElement('span');
+  bar.className='ctl';bar.setAttribute('role','toolbar');bar.setAttribute('aria-label','अनुच्छेद सम्पादन');
+  function button(icon,label,action,disabled=false){
+    const b=document.createElement('button');b.type='button';b.title=label;b.setAttribute('aria-label',label);
+    b.textContent=icon;b.disabled=disabled;
+    b.onmousedown=e=>e.preventDefault();
+    b.onclick=e=>{e.stopPropagation();select(i);$('msg').textContent='';action()};
+    bar.append(b);return b
+  }
+  function change(fn){checkpoint();fn();render()}
+  const level=row.level||0;
+  if(row.number&&level>0)button('◀','नम्बर एक तह माथि',()=>change(()=>row.level=level-1));
+  if(level<5)button('▶','नम्बर एक तह तल',()=>change(()=>{row.level=row.number?level+1:0;row.number=true}));
+  button('#','नम्बर थप्नुहोस् वा हटाउनुहोस्',()=>change(()=>{row.number=!row.number;row.level=0})).setAttribute('aria-pressed',String(row.number));
+  if(row.kind==='body'&&rows[i-1]?.kind==='body')button('⇡','अघिल्लो अनुच्छेदसँग जोड्नुहोस्',()=>change(()=>{
+    rows[i-1].raw+=' '+row.raw;rows.splice(i,1);active=i-1
+  }));
+  if(row.kind==='body')button('✂','कर्सर भएको ठाउँमा अनुच्छेद छुट्याउनुहोस्',()=>{
+    const at=selectionOffsets(field)?.start;
+    if(!(at>0&&at<pl(row.raw).length)){$('msg').textContent='पहिले अनुच्छेदभित्र छुट्याउने ठाउँमा कर्सर राख्नुहोस्।';return}
+    change(()=>{const next={...row,raw:sliceMarked(row.raw,at,Infinity)};row.raw=sliceMarked(row.raw,0,at);rows.splice(i+1,0,next);active=i+1})
+  });
+  for(const [label,color] of [['छानिएको पाठ रातो बनाउनुहोस्','FF0000'],['छानिएको पाठ कालो बनाउनुहोस्','000000']]){
+    const b=button('',label,()=>{
+      const at=selectionOffsets(field);
+      if(!at||at.start===at.end){$('msg').textContent='यस अनुच्छेदमा रङ बदल्ने पाठ छान्नुहोस्।';return}
+      change(()=>row.raw=colorAt(row.raw,at.start,at.end,reg(COL,color)))
+    });
+    const sw=document.createElement('span');sw.className='sw '+(color==='FF0000'?'r':'k');b.append(sw)
+  }
+  button('⇥','पहिलो पङ्क्तिमा ट्याब थप्नुहोस्',()=>change(()=>row.tab=true),row.tab);
+  button('⇤','पहिलो पङ्क्तिको ट्याब हटाउनुहोस्',()=>change(()=>row.tab=false),!row.tab);
+  button('✎','अनुच्छेदको पाठ सम्पादन गर्नुहोस्',()=>{field.focus();getSelection().selectAllChildren(field)});
+  return bar
+}
+
 function render(){
   const out=$('out');out.replaceChildren();out.style.fontFamily='"'+$('font').value+'","Nirmala UI",sans-serif';out.style.fontSize=$('size').value+'pt';
-  let count=0;
+  const counts=Array(6).fill(0);
   rows.forEach((row,i)=>{
     const el=document.createElement('div');el.className='row '+row.kind+' '+({header:'c b',subject:'c b u',title:'c b u',body:'j',signature:'r'}[row.kind]||'');
     if(row.kind==='signature'&&rows[i-1]?.kind==='signature')el.style.marginTop=0;
     if(i===active)el.classList.add('selected');el.onclick=()=>select(i);
-    if(row.number){const n=document.createElement('span');n.textContent=dev(++count)+'. ';el.append(n)}
+    if(row.number){const n=document.createElement('span');const level=row.level||0;
+      for(let parent=0;parent<level;parent++)if(!counts[parent])counts[parent]=1;
+      counts[level]++;counts.fill(0,level+1);
+      n.textContent=counts.slice(0,level+1).map(dev).join('.')+(level?' ':'. ');
+      if(level)el.style.marginLeft=(level*0.5)+'cm';el.append(n)}
     if(row.tab){const spacer=document.createElement('span');spacer.style.cssText='display:inline-block;width:1.27cm;flex:none';el.append(spacer)}
     el.append(editable(row,i,'raw'));if(row.kind==='party'){const dots=document.createElement('span');dots.className='leader';el.append(dots,editable(row,i,'role'))}
-    out.append(el)
+    el.append(paragraphTools(el,row,i));out.append(el)
   });
   if(!rows.length)out.textContent='पूर्वावलोकन हेर्न मस्यौदा वा नमुना छान्नुहोस्।';controls()
 }
-for(const [id,key,value] of [['number','number',null],['add','tab',true],['remove','tab',false]])$(id).onclick=()=>{if(active<0)return;checkpoint();rows[active][key]=value??!rows[active][key];render()};
 $('undo').onclick=()=>restore(history,future);$('redo').onclick=()=>restore(future,history);
 document.querySelectorAll('[data-template]').forEach(b=>b.onclick=()=>sample(b.dataset.template));
 for(const id of ['font','size','nfont'])$(id).onchange=render;
@@ -111,7 +166,7 @@ function wordRun(segment,bold,underline){
 function wordParagraph(row,i){
   const k=row.kind,center=['title','header','subject'].includes(k);
   const alignment=center?'center':k==='signature'?'right':k==='body'?'both':'left';
-  const numbered=row.number?'<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>':'';
+  const numbered=row.number?'<w:numPr><w:ilvl w:val="'+(row.level||0)+'"/><w:numId w:val="1"/></w:numPr>':'';
   const tabs=(row.tab?'<w:tab w:val="left" w:pos="720"/>':'')+(k==='party'?'<w:tab w:val="right" w:leader="dot" w:pos="9240"/>':'');
   const before=k==='signature' && rows[i-1]?.kind!=='signature'?280:0;
   const props=numbered+(tabs?'<w:tabs>'+tabs+'</w:tabs>':'')+'<w:spacing w:before="'+before+'" w:after="0" w:line="276" w:lineRule="auto"/><w:jc w:val="'+alignment+'"/>';
@@ -130,9 +185,13 @@ async function buildOrder(){
   if(hasNumbers){
     const font=xml($('nfont').value);
     zip.file('word/_rels/document.xml.rels',relationships('numbering','numbering.xml'));
-    zip.file('word/numbering.xml','<w:numbering xmlns:w="'+W+'"><w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="singleLevel"/><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="hindiNumbers"/><w:suff w:val="space"/><w:lvlText w:val="%1."/><w:lvlJc w:val="left"/><w:rPr><w:rFonts w:ascii="'+font+'" w:hAnsi="'+font+'" w:cs="'+font+'"/></w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>')
+    zip.file('word/numbering.xml','<w:numbering xmlns:w="'+W+'"><w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="multilevel"/>'+Array.from({length:6},(_,level)=>{
+      const pattern=Array.from({length:level+1},(_,i)=>'%'+(i+1)).join('.')+(level?'':'.');
+      return '<w:lvl w:ilvl="'+level+'"><w:start w:val="1"/><w:numFmt w:val="hindiNumbers"/><w:suff w:val="space"/><w:lvlText w:val="'+pattern+'"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="'+(level*283)+'"/></w:pPr><w:rPr><w:rFonts w:ascii="'+font+'" w:hAnsi="'+font+'" w:cs="'+font+'"/></w:rPr></w:lvl>'
+    }).join('')+'</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>')
   }
   return zip.generateAsync({type:'blob',compression:'DEFLATE',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'})
 }
 $('dl').onclick=async()=>{try{const name=(ORIG||'आदेश').replace(/\.(docx?|rtf|txt)$/i,'')+'.docx',blob=await buildOrder(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)}catch(e){$('msg').textContent=e.message}};
 render();
+

@@ -44,3 +44,10 @@ h2{font-size:12px;font-weight:600;margin:0;color:var(--mut);letter-spacing:.04em
 button[aria-pressed=true]{border-color:var(--ac);color:var(--ac)}
 .tools button{padding:5px 9px}#out .role{white-space:nowrap}
 [contenteditable]:empty::before{content:'\200b'}[contenteditable]:focus{outline:none}
+
+
+#out .row:hover .ctl,#out .row:focus-within .ctl{display:inline-flex}
+#out .row .ctl{top:auto;bottom:100%;max-width:100%;flex-wrap:wrap;justify-content:flex-end;white-space:normal}
+#out .row .ctl button{min-width:25px;line-height:1.5;padding:2px 5px}
+#out .row .ctl .sw{pointer-events:none}
+@media(hover:none){#out .row.selected .ctl{display:inline-flex}}
